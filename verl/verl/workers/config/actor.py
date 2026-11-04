@@ -81,6 +81,11 @@ class ActorConfig(BaseConfig):
         js_token_selection_aggregation (str): Ranking scope. 'response-agg' ranks within each response;
             'batch-agg' pools all valid states in each PPO mini-batch.
         js_divergence_threshold (float): Absolute divergence cutoff for retaining valid response tokens.
+        js_mass_fraction (float): Fraction of a response's total divergence mass retained by 'mass_quota'.
+        js_mass_min_fraction (float): Lower bound on the per-response keep fraction for 'mass_quota'.
+        js_mass_max_fraction (float): Upper bound on the per-response keep fraction for 'mass_quota'.
+        js_budget_normalize (bool): Rescale the loss so a varying keep ratio does not change the
+            effective update magnitude; normalizes by ``js_top_fraction`` of the valid token count.
         js_ladder_start_percent (float): Lower divergence-rank percentile for ladder selection.
         js_ladder_end_percent (float): Upper divergence-rank percentile for ladder selection.
         divergence_percentile_areas (list[list[float]]): Divergence-rank percentile areas to union.
@@ -125,6 +130,10 @@ class ActorConfig(BaseConfig):
     js_token_selection_mode: str = "relative"
     js_token_selection_aggregation: str = "response-agg"
     js_divergence_threshold: float = 0.0
+    js_mass_fraction: float = 0.5
+    js_mass_min_fraction: float = 0.02
+    js_mass_max_fraction: float = 0.25
+    js_budget_normalize: bool = False
     js_ladder_start_percent: float = 90.0
     js_ladder_end_percent: float = 100.0
     divergence_percentile_areas: list[list[float]] = field(default_factory=list)
@@ -186,6 +195,7 @@ class ActorConfig(BaseConfig):
             "ladder",
             "percentile_areas",
             "random",
+            "mass_quota",
         }
         if self.js_token_selection_mode not in valid_js_token_selection_modes:
             raise ValueError(
@@ -203,6 +213,15 @@ class ActorConfig(BaseConfig):
             raise ValueError(
                 "js_divergence_threshold must be finite and non-negative, "
                 f"got {self.js_divergence_threshold}"
+            )
+        for field_name in ("js_mass_fraction", "js_mass_min_fraction", "js_mass_max_fraction"):
+            value = getattr(self, field_name)
+            if not math.isfinite(value) or not 0.0 < value <= 1.0:
+                raise ValueError(f"{field_name} must be in (0, 1], got {value}")
+        if self.js_mass_min_fraction > self.js_mass_max_fraction:
+            raise ValueError(
+                "js_mass_min_fraction must not exceed js_mass_max_fraction, "
+                f"got min={self.js_mass_min_fraction}, max={self.js_mass_max_fraction}"
             )
         if not 0.0 <= self.js_ladder_start_percent < self.js_ladder_end_percent <= 100.0:
             raise ValueError(

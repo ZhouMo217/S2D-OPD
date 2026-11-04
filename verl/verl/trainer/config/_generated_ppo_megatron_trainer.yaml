@@ -80,6 +80,10 @@ actor_rollout_ref:
     js_token_selection_mode: relative
     js_token_selection_aggregation: response-agg
     js_divergence_threshold: 0.0
+    js_mass_fraction: 0.5
+    js_mass_min_fraction: 0.02
+    js_mass_max_fraction: 0.25
+    js_budget_normalize: false
     js_ladder_start_percent: 90.0
     js_ladder_end_percent: 100.0
     divergence_percentile_areas: []

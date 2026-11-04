@@ -4,6 +4,7 @@ set -euo pipefail
 # Main S2D-OPD training entry point.
 # Relative mode retains the highest JS_TOP_FRACTION using JS_TOKEN_SELECTION_AGGREGATION.
 # Absolute mode retains valid tokens at or above JS_DIVERGENCE_THRESHOLD.
+# mass_quota mode retains, per response, the fewest tokens covering JS_MASS_FRACTION of its divergence mass.
 
 if [ "${DEBUG:-0}" = "1" ]; then
   set -x
@@ -69,6 +70,10 @@ JS_TOP_FRACTION=${JS_TOP_FRACTION:-0.10}
 JS_TOKEN_SELECTION_MODE=${JS_TOKEN_SELECTION_MODE:-relative}
 JS_TOKEN_SELECTION_AGGREGATION=${JS_TOKEN_SELECTION_AGGREGATION:-response-agg}
 JS_DIVERGENCE_THRESHOLD=${JS_DIVERGENCE_THRESHOLD:-0.0}
+JS_MASS_FRACTION=${JS_MASS_FRACTION:-0.5}
+JS_MASS_MIN_FRACTION=${JS_MASS_MIN_FRACTION:-0.02}
+JS_MASS_MAX_FRACTION=${JS_MASS_MAX_FRACTION:-0.25}
+JS_BUDGET_NORMALIZE=${JS_BUDGET_NORMALIZE:-False}
 DIVERGENCE_PERCENTILE_AREAS=${DIVERGENCE_PERCENTILE_AREAS:-[]}
 JS_TOKEN_SELECTION_SEED=${JS_TOKEN_SELECTION_SEED:-42}
 DIVERGENCE_ESTIMATOR=${DIVERGENCE_ESTIMATOR:-JSD}
@@ -170,6 +175,10 @@ set +e
   actor_rollout_ref.actor.js_token_selection_mode="${JS_TOKEN_SELECTION_MODE}" \
   actor_rollout_ref.actor.js_token_selection_aggregation="${JS_TOKEN_SELECTION_AGGREGATION}" \
   actor_rollout_ref.actor.js_divergence_threshold="${JS_DIVERGENCE_THRESHOLD}" \
+  actor_rollout_ref.actor.js_mass_fraction="${JS_MASS_FRACTION}" \
+  actor_rollout_ref.actor.js_mass_min_fraction="${JS_MASS_MIN_FRACTION}" \
+  actor_rollout_ref.actor.js_mass_max_fraction="${JS_MASS_MAX_FRACTION}" \
+  actor_rollout_ref.actor.js_budget_normalize="${JS_BUDGET_NORMALIZE}" \
   actor_rollout_ref.actor.js_ladder_start_percent="${JS_LADDER_START_PERCENT}" \
   actor_rollout_ref.actor.js_ladder_end_percent="${JS_LADDER_END_PERCENT}" \
   "actor_rollout_ref.actor.divergence_percentile_areas=${DIVERGENCE_PERCENTILE_AREAS}" \

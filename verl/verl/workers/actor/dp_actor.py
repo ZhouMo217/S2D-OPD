@@ -45,9 +45,11 @@ __all__ = [
     "DataParallelPPOActor",
     "_build_divergence_percentile_areas_token_mask",
     "_build_js_ladder_token_mask",
+    "_build_js_mass_quota_token_mask",
     "_build_pooled_batch_js_ladder_token_mask",
     "_build_random_fraction_token_mask",
     "_compute_delta_opd_rm_scores",
+    "_compute_js_budget_scale",
     "_compute_topk_divergence",
     "_compute_topk_js_divergence",
     "_derive_random_token_selection_seed",
@@ -332,6 +334,88 @@ def _build_absolute_divergence_token_mask(
         raise ValueError(f"threshold must be finite and non-negative, got {threshold}")
 
     return response_mask.bool() & (js_divergence >= threshold)
+
+
+def _compute_js_budget_scale(
+    response_mask: torch.Tensor,
+    loss_response_mask: torch.Tensor,
+    top_fraction: float,
+) -> torch.Tensor | None:
+    """Ratio of selected tokens to the fixed reference budget ``top_fraction * valid tokens``.
+
+    ``token-mean`` divides by the selected count, so multiplying the loss by this ratio turns the
+    denominator into the fixed reference budget. Returns ``None`` when either count is zero.
+    """
+    if not math.isfinite(top_fraction) or not 0.0 < top_fraction <= 1.0:
+        raise ValueError(f"top_fraction must be finite and in (0, 1], got {top_fraction}")
+    reference_count = response_mask.bool().sum().float() * top_fraction
+    selected_count = (loss_response_mask.bool() & response_mask.bool()).sum().float()
+    if reference_count <= 0 or selected_count <= 0:
+        return None
+    return selected_count / reference_count
+
+
+def _build_js_mass_quota_token_mask(
+    js_divergence: torch.Tensor,
+    response_mask: torch.Tensor,
+    mass_fraction: float,
+    min_fraction: float = 0.02,
+    max_fraction: float = 0.25,
+) -> torch.Tensor:
+    """Keep the smallest per-response token set covering ``mass_fraction`` of its divergence mass.
+
+    Sorting each response by divergence and accumulating mass yields an adaptive budget:
+    peaked responses keep only their sharp positions, flat responses keep more of them.
+    With the JustRL teacher pair, ``mass_fraction=0.5`` reproduces the fixed top-10%
+    budget on average, because the top 10% of positions carry about 46% of the total
+    divergence mass.
+
+    ``min_fraction`` protects short responses from selecting nothing; ``max_fraction``
+    keeps the budget bounded when a response is nearly flat (with uniform divergences
+    the cumulative mass reaches the quota only after ``mass_fraction`` of the tokens).
+    Divergences are clamped to ``[0, ln2]`` first: the metric path has emitted values
+    above ln2, and a single such outlier would otherwise absorb the whole quota.
+    """
+    if js_divergence.shape != response_mask.shape:
+        raise ValueError(
+            "js_divergence and response_mask must have the same shape: "
+            f"js_divergence={tuple(js_divergence.shape)}, response_mask={tuple(response_mask.shape)}"
+        )
+    if js_divergence.dim() != 2:
+        raise ValueError(f"Mass quota token filtering expects [B, T] tensors, got {tuple(js_divergence.shape)}")
+    for name, value in (
+        ("mass_fraction", mass_fraction),
+        ("min_fraction", min_fraction),
+        ("max_fraction", max_fraction),
+    ):
+        if not math.isfinite(value) or not 0.0 < value <= 1.0:
+            raise ValueError(f"{name} must be in (0, 1], got {value!r}")
+    if not min_fraction <= max_fraction:
+        raise ValueError(
+            f"min_fraction must not exceed max_fraction, got min={min_fraction}, max={max_fraction}"
+        )
+
+    valid_mask = response_mask.bool()
+    selected_mask = torch.zeros_like(valid_mask)
+    scores = js_divergence.detach().float().clamp(0.0, math.log(2.0))
+    for batch_index in range(scores.shape[0]):
+        valid_indices = torch.nonzero(valid_mask[batch_index], as_tuple=False).squeeze(-1)
+        if valid_indices.numel() == 0:
+            continue
+        valid_count = valid_indices.numel()
+        min_count = max(1, math.ceil(valid_count * min_fraction))
+        max_count = max(min_count, math.ceil(valid_count * max_fraction))
+        local_scores = scores[batch_index, valid_indices]
+        sorted_local_indices = torch.argsort(local_scores, descending=True, stable=True)
+        total_mass = local_scores.sum()
+        if not torch.isfinite(total_mass) or total_mass <= 0.0:
+            keep_count = min_count
+        else:
+            cumulative = local_scores[sorted_local_indices].cumsum(dim=0)
+            keep_count = int((cumulative < mass_fraction * total_mass).sum().item()) + 1
+        keep_count = min(max(keep_count, min_count), max_count)
+        selected_mask[batch_index, valid_indices[sorted_local_indices[:keep_count]]] = True
+    return selected_mask
 
 
 def _build_random_fraction_token_mask(
@@ -1167,6 +1251,19 @@ class DataParallelPPOActor(BasePPOActor):
                     response_mask=selection_response_mask,
                     threshold=float(self.config.js_divergence_threshold),
                 )
+            elif js_token_selection_mode == "mass_quota":
+                if js_token_selection_aggregation != "response-agg":
+                    raise ValueError(
+                        "js_token_selection_mode='mass_quota' ranks within each response and only supports "
+                        f"js_token_selection_aggregation='response-agg', got {js_token_selection_aggregation!r}"
+                    )
+                js_token_selection_mask = _build_js_mass_quota_token_mask(
+                    js_divergence=js_divergence,
+                    response_mask=selection_response_mask,
+                    mass_fraction=float(self.config.js_mass_fraction),
+                    min_fraction=float(self.config.js_mass_min_fraction),
+                    max_fraction=float(self.config.js_mass_max_fraction),
+                )
             elif js_token_selection_mode == "random":
                 if torch.distributed.is_available() and torch.distributed.is_initialized():
                     global_rank = torch.distributed.get_rank()
@@ -1199,7 +1296,8 @@ class DataParallelPPOActor(BasePPOActor):
             else:
                 raise ValueError(
                     "js_token_selection_mode must be one of "
-                    "['absolute', 'bottom_js', 'ladder', 'percentile_areas', 'random', 'relative', 'top_js'], "
+                    "['absolute', 'bottom_js', 'ladder', 'mass_quota', 'percentile_areas', 'random', "
+                    "'relative', 'top_js'], "
                     f"got {js_token_selection_mode!r}"
                 )
             data.batch["js_token_selection_mask"] = js_token_selection_mask
@@ -1299,6 +1397,34 @@ class DataParallelPPOActor(BasePPOActor):
                         if selected_js.numel() > 0:
                             micro_batch_metrics["actor/js_selected_mean"] = selected_js.mean().detach().item()
                             micro_batch_metrics["actor/js_selected_min"] = selected_js.min().detach().item()
+                        # Per-response budget spread: a mean keep ratio hides the case where
+                        # long responses are starved of supervision.
+                        per_response_valid = response_mask.sum(dim=-1)
+                        per_response_kept = loss_response_mask.sum(dim=-1)
+                        nonempty = per_response_valid > 0
+                        if nonempty.any():
+                            per_response_ratio = (
+                                per_response_kept[nonempty] / per_response_valid[nonempty]
+                            ).detach().float()
+                            for quantile in (0.1, 0.5, 0.9):
+                                micro_batch_metrics[f"actor/js_keep_ratio_p{int(quantile * 100)}"] = (
+                                    torch.quantile(per_response_ratio, quantile).item()
+                                    if per_response_ratio.numel() > 1
+                                    else per_response_ratio.item()
+                                )
+                            lengths = per_response_valid[nonempty].detach().float()
+                            if lengths.numel() > 1 and lengths.std() > 0 and per_response_ratio.std() > 0:
+                                centred_ratio = per_response_ratio - per_response_ratio.mean()
+                                centred_lengths = lengths - lengths.mean()
+                                micro_batch_metrics["actor/js_keep_ratio_length_corr"] = (
+                                    (centred_ratio * centred_lengths).mean()
+                                    / (per_response_ratio.std(unbiased=False) * lengths.std(unbiased=False))
+                                ).item()
+                        valid_mass = valid_js.sum()
+                        if valid_mass > 0:
+                            micro_batch_metrics["actor/js_selected_mass_frac"] = (
+                                selected_js.sum() / valid_mass
+                            ).detach().item()
 
                     entropy_coeff = self.config.entropy_coeff
                     loss_agg_mode = self.config.loss_agg_mode
@@ -1307,6 +1433,18 @@ class DataParallelPPOActor(BasePPOActor):
                         loss_scale_factor = response_mask.shape[0] / self.config.ppo_mini_batch_size
                     else:
                         loss_scale_factor = 1 / self.gradient_accumulation
+
+                    # ``loss_agg_mode='token-mean'`` divides by the selected token count, so a
+                    # varying keep ratio silently changes the effective update magnitude. Rescale
+                    # to the fixed reference budget so only the choice of positions differs.
+                    if js_token_filter_enabled and self.config.get("js_budget_normalize", False):
+                        budget_scale = _compute_js_budget_scale(
+                            response_mask, loss_response_mask, float(self.config.js_top_fraction)
+                        )
+                        if budget_scale is not None:
+                            budget_scale = budget_scale.detach().item()
+                            loss_scale_factor = loss_scale_factor * budget_scale
+                            micro_batch_metrics["actor/js_budget_scale"] = budget_scale
 
                     # all return: (bsz, response_length)
                     calculate_entropy = False

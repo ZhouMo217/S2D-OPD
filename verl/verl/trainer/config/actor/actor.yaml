@@ -95,6 +95,21 @@ js_token_selection_aggregation: response-agg
 # Absolute divergence cutoff; valid response tokens with divergence >= this value are retained
 js_divergence_threshold: 0.0
 
+# mass_quota selection: keep the smallest per-response token set covering this fraction
+# of that response's total divergence mass. 0.5 reproduces the fixed top-10% budget on
+# average for the JustRL teacher pair (the top 10% of positions carry ~46% of the mass).
+js_mass_fraction: 0.5
+
+# Per-response keep-fraction bounds applied by mass_quota selection. min_fraction stops
+# short responses from selecting nothing; max_fraction bounds nearly flat responses,
+# where the quota would otherwise retain mass_fraction of the tokens.
+js_mass_min_fraction: 0.02
+js_mass_max_fraction: 0.25
+
+# Rescale the loss to a fixed reference budget (js_top_fraction of the valid tokens) so a
+# varying keep ratio changes which positions are supervised, not the update magnitude.
+js_budget_normalize: false
+
 # Lower and upper divergence-rank percentiles used by ladder selection
 js_ladder_start_percent: 90.0
 js_ladder_end_percent: 100.0

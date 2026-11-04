@@ -162,6 +162,23 @@ bash scripts/train_s2d_opd.sh
 
 The scripts otherwise default to console and W&B logging. The console-only override above keeps experiment logs local. By default, `MANAGE_RAY=True` stops existing local Ray processes and starts a local Ray head; use a dedicated training machine or set `MANAGE_RAY=False` when using an already configured Ray runtime.
 
+### Dynamic token budget (extension)
+
+A fixed `JS_TOP_FRACTION` keeps the same number of tokens per response regardless of how concentrated the divergence is. Two alternatives adapt the budget to the data:
+
+```bash
+# Mass quota: per response, keep the smallest set of tokens covering JS_MASS_FRACTION of its divergence mass,
+# bounded to [JS_MASS_MIN_FRACTION, JS_MASS_MAX_FRACTION] of the response length.
+# Normalizes the loss by the fixed 10% budget so a changing keep ratio does not change the update scale.
+bash scripts/train_justrl_qwen_js_mass_quota.sh
+
+# Absolute threshold: keep tokens with JSD >= JS_DIVERGENCE_THRESHOLD (~0.075 matches 10% late in training).
+JS_TOKEN_SELECTION_MODE=absolute JS_DIVERGENCE_THRESHOLD=0.075 \
+EXPERIMENT_NAME=s2d_opd_absolute_0075 bash scripts/train_s2d_opd.sh
+```
+
+`JS_BUDGET_NORMALIZE=True` (default in the mass-quota launcher, off elsewhere) rescales each micro-batch loss by `selected / (JS_TOP_FRACTION * valid tokens)`, which replaces the `token-mean` denominator with that fixed reference budget. It is logged as `actor/js_budget_scale`. Mass-quota runs also log `actor/js_keep_ratio_p10/p50/p90`, `actor/js_keep_ratio_length_corr` and `actor/js_selected_mass_frac`. Unit tests: `verl/tests/test_js_mass_quota.py`.
+
 Checkpoints are saved under `${OUTPUT_ROOT}/${EXPERIMENT_NAME}`, validation generations under its `outputs/validation_log/` directory, and training logs under `${LOG_ROOT}/${EXPERIMENT_NAME}.log`.
 
 ## Evaluation
