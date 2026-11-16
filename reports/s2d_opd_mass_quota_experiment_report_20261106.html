@@ -1,0 +1,671 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="S2D-OPD mass-quota 实验完整复盘：方法、配置、训练曲线、对比、故障与复现。">
+  <title>S2D-OPD Mass-Quota 实验完整报告 · 2026-11-06</title>
+  <style>
+    :root {
+      --bg: #f4f6f8;
+      --panel: #ffffff;
+      --panel-2: #f8fafc;
+      --text: #18222d;
+      --muted: #657383;
+      --line: #dce3ea;
+      --accent: #006d77;
+      --accent-2: #ee6c4d;
+      --accent-3: #5c6ac4;
+      --accent-4: #2a9d8f;
+      --good: #147d64;
+      --warn: #a86100;
+      --bad: #b42318;
+      --code-bg: #101820;
+      --code-text: #d8e2ea;
+      --shadow: 0 8px 28px rgba(20, 34, 49, .08);
+      --radius: 14px;
+    }
+    html[data-theme="dark"] {
+      --bg: #0d141b;
+      --panel: #131d26;
+      --panel-2: #17232e;
+      --text: #e7edf3;
+      --muted: #9fb0bf;
+      --line: #2b3a47;
+      --accent: #56c7cf;
+      --accent-2: #ff8d70;
+      --accent-3: #9aa7ff;
+      --accent-4: #65d1bc;
+      --good: #65d1bc;
+      --warn: #ffbf69;
+      --bad: #ff8f87;
+      --code-bg: #080d12;
+      --code-text: #d7e2eb;
+      --shadow: 0 8px 30px rgba(0, 0, 0, .28);
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      line-height: 1.68;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, pre, .mono { font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace; }
+    code { font-size: .92em; }
+    .layout { display: grid; grid-template-columns: 275px minmax(0, 1fr); min-height: 100vh; }
+    aside {
+      position: sticky; top: 0; height: 100vh; overflow: auto;
+      padding: 24px 18px; border-right: 1px solid var(--line); background: var(--panel);
+    }
+    .brand { display: flex; align-items: center; gap: 11px; margin-bottom: 20px; }
+    .brand-mark {
+      width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center;
+      color: white; font-weight: 800; background: linear-gradient(145deg, #006d77, #2a9d8f);
+      box-shadow: var(--shadow);
+    }
+    .brand strong { display: block; line-height: 1.2; }
+    .brand small { color: var(--muted); }
+    nav a {
+      display: block; padding: 7px 10px; margin: 2px 0; border-radius: 8px;
+      color: var(--muted); font-size: 14px; transition: .15s ease;
+    }
+    nav a:hover, nav a.active { color: var(--text); background: var(--panel-2); text-decoration: none; }
+    nav a.active { box-shadow: inset 3px 0 var(--accent); }
+    .side-actions { display: flex; gap: 8px; margin: 20px 0 8px; }
+    button {
+      border: 1px solid var(--line); color: var(--text); background: var(--panel-2);
+      border-radius: 9px; padding: 8px 10px; cursor: pointer; font: inherit; font-size: 13px;
+    }
+    button:hover { border-color: var(--accent); }
+    main { min-width: 0; }
+    .hero {
+      padding: 68px clamp(24px, 5vw, 80px) 56px;
+      background:
+        radial-gradient(circle at 85% 15%, rgba(42,157,143,.18), transparent 30%),
+        radial-gradient(circle at 60% 75%, rgba(92,106,196,.13), transparent 35%),
+        var(--panel);
+      border-bottom: 1px solid var(--line);
+    }
+    .eyebrow { color: var(--accent); font-weight: 700; letter-spacing: .08em; text-transform: uppercase; font-size: 12px; }
+    h1 { font-size: clamp(34px, 5vw, 60px); line-height: 1.08; margin: 13px 0 18px; max-width: 1000px; letter-spacing: -.035em; }
+    .hero-lead { max-width: 900px; font-size: 18px; color: var(--muted); margin: 0; }
+    .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 23px; }
+    .chip { padding: 5px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2); font-size: 13px; }
+    .chip.good { color: var(--good); border-color: color-mix(in srgb, var(--good) 35%, var(--line)); }
+    .content { max-width: 1320px; margin: 0 auto; padding: 28px clamp(20px, 4vw, 62px) 90px; }
+    section { scroll-margin-top: 18px; margin: 34px 0 58px; }
+    h2 { font-size: 28px; margin: 0 0 18px; letter-spacing: -.02em; }
+    h3 { font-size: 19px; margin: 26px 0 12px; }
+    h4 { margin: 20px 0 8px; }
+    p { margin: 9px 0 15px; }
+    .muted { color: var(--muted); }
+    .small { font-size: 13px; }
+    .grid { display: grid; gap: 16px; }
+    .grid.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .grid.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; box-shadow: var(--shadow); min-width: 0; }
+    .stat .value { font-size: 30px; font-weight: 760; letter-spacing: -.03em; line-height: 1.2; }
+    .stat .label { color: var(--muted); font-size: 13px; margin-top: 4px; }
+    .stat .delta { margin-top: 8px; font-size: 13px; }
+    .up { color: var(--good); } .down { color: var(--bad); } .warn { color: var(--warn); }
+    .callout { border-left: 4px solid var(--accent); background: var(--panel-2); padding: 14px 17px; border-radius: 0 10px 10px 0; margin: 16px 0; }
+    .callout.warn { border-color: var(--warn); color: var(--text); }
+    .callout.bad { border-color: var(--bad); color: var(--text); }
+    .callout.good { border-color: var(--good); color: var(--text); }
+    .flow { display: grid; grid-template-columns: repeat(7, minmax(110px, 1fr)); gap: 10px; align-items: stretch; }
+    .flow-step { position: relative; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 12px; font-size: 13px; }
+    .flow-step b { display: block; color: var(--accent); margin-bottom: 5px; }
+    .flow-step:not(:last-child)::after { content: "→"; position: absolute; right: -9px; top: 38%; z-index: 2; color: var(--muted); font-weight: 800; }
+    .formula { padding: 14px 16px; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; overflow: auto; }
+    pre { margin: 12px 0; padding: 17px; overflow: auto; border-radius: 11px; background: var(--code-bg); color: var(--code-text); line-height: 1.55; font-size: 13px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { padding: 10px 11px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font-size: 12px; letter-spacing: .03em; text-transform: uppercase; background: var(--panel-2); position: sticky; top: 0; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    tr.highlight td { background: color-mix(in srgb, var(--accent) 9%, transparent); font-weight: 650; }
+    tr.best td { background: color-mix(in srgb, var(--good) 11%, transparent); }
+    .table-wrap { overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); }
+    .chart { min-height: 330px; position: relative; }
+    .chart svg { width: 100%; height: auto; min-height: 290px; overflow: visible; }
+    .legend { display: flex; flex-wrap: wrap; gap: 12px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+    .legend span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; background: var(--c); }
+    .timeline { position: relative; padding-left: 24px; }
+    .timeline::before { content: ""; position: absolute; left: 7px; top: 8px; bottom: 8px; width: 2px; background: var(--line); }
+    .event { position: relative; padding: 0 0 20px 18px; }
+    .event::before { content: ""; position: absolute; left: -22px; top: 7px; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 4px var(--panel); }
+    .event.fail::before { background: var(--bad); } .event.ok::before { background: var(--good); }
+    .event time { color: var(--muted); font-size: 12px; }
+    .event b { display: block; }
+    details { border: 1px solid var(--line); border-radius: 11px; background: var(--panel); margin: 10px 0; }
+    summary { cursor: pointer; padding: 13px 16px; font-weight: 650; }
+    details > div { padding: 0 16px 16px; }
+    .path { word-break: break-all; }
+    .tag { display: inline-block; padding: 2px 7px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); font-size: 12px; }
+    footer { border-top: 1px solid var(--line); padding: 24px; text-align: center; color: var(--muted); font-size: 13px; }
+    @media (max-width: 1050px) {
+      .layout { grid-template-columns: 1fr; }
+      aside { position: relative; height: auto; border-right: 0; border-bottom: 1px solid var(--line); padding: 14px 20px; }
+      aside nav { display: none; }
+      .brand { margin: 0; }
+      .side-actions { position: absolute; right: 18px; top: 3px; }
+      .flow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .flow-step::after { display: none; }
+    }
+    @media (max-width: 760px) {
+      .grid.two, .grid.three, .grid.four { grid-template-columns: 1fr; }
+      .hero { padding-top: 42px; }
+      .flow { grid-template-columns: 1fr; }
+      th, td { padding: 8px; }
+    }
+    @media print {
+      aside, .side-actions, button { display: none !important; }
+      .layout { display: block; }
+      body { background: #fff; color: #000; }
+      .card { box-shadow: none; break-inside: avoid; }
+      section { break-inside: auto; }
+      details > div { display: block !important; }
+      .hero { padding: 30px 20px; }
+      .content { padding: 10px 20px; }
+    }
+  </style>
+</head>
+<body>
+<div class="layout">
+  <aside>
+    <div class="brand">
+      <div class="brand-mark">S2D</div>
+      <div><strong>实验学习报告</strong><small>Mass-Quota · 2026-11-06</small></div>
+    </div>
+    <nav id="toc">
+      <a href="#summary">01 · 执行摘要</a>
+      <a href="#question">02 · 研究问题</a>
+      <a href="#pipeline">03 · 实验全景</a>
+      <a href="#config">04 · 完整配置</a>
+      <a href="#algorithm">05 · 算法与实现</a>
+      <a href="#step1">06 · Step-1 复现</a>
+      <a href="#step2">07 · Step-2 对比</a>
+      <a href="#dynamics">08 · 训练动力学</a>
+      <a href="#checkpoints">09 · Checkpoint 轨迹</a>
+      <a href="#incidents">10 · 启动故障复盘</a>
+      <a href="#conclusions">11 · 结论与边界</a>
+      <a href="#next">12 · 下一步实验</a>
+      <a href="#reproduce">13 · 复现命令</a>
+      <a href="#artifacts">14 · 产物索引</a>
+      <a href="#glossary">15 · 术语表</a>
+    </nav>
+    <div class="side-actions">
+      <button id="themeBtn" title="切换主题">◐ 主题</button>
+      <button onclick="window.print()" title="打印或另存 PDF">⎙ 打印</button>
+    </div>
+  </aside>
+
+  <main>
+    <header class="hero">
+      <div class="eyebrow">S2D-OPD · Selective supervision · Complete experiment review</div>
+      <h1>用“散度质量配额”替代固定 Top-10%：一次 300-step 完整实验</h1>
+      <p class="hero-lead">这份报告把代码、配置、日志、15 个 checkpoint、失败启动与最终结果串成一条可学习、可复现的证据链。核心问题是：按 response 自适应地覆盖 50% JSD mass，是否优于固定选择最高散度的 10% token？</p>
+      <div class="chips">
+        <span class="chip good">✓ 300 / 300 完成</span>
+        <span class="chip">8 × NVIDIA H200</span>
+        <span class="chip">12:33:17</span>
+        <span class="chip">308 GB checkpoints</span>
+        <span class="chip mono">ada4fe4 + 2 local patches</span>
+        <span class="chip">报告生成：2026-11-06 CST</span>
+      </div>
+    </header>
+
+    <div class="content">
+      <section id="summary">
+        <h2>01 · 执行摘要</h2>
+        <div class="grid four">
+          <div class="card stat"><div class="value">51.30%</div><div class="label">最终 AIME24/25 平均</div><div class="delta">与固定 Top-10% <b>持平</b></div></div>
+          <div class="card stat"><div class="value">52.34%</div><div class="label">最佳验证均值 · step 80</div><div class="delta up">比最终高 1.04 pp</div></div>
+          <div class="card stat"><div class="value">11.39%</div><div class="label">全程平均 token keep ratio</div><div class="delta warn">比 10% 参考预算高 1.39 pp</div></div>
+          <div class="card stat"><div class="value">50.074%</div><div class="label">平均被选 JSD mass</div><div class="delta up">范围仅 50.064%–50.091%</div></div>
+        </div>
+        <div class="grid two" style="margin-top:16px">
+          <div class="card">
+            <h3 style="margin-top:0">结果一句话</h3>
+            <p>Mass-quota 最终均值与固定 Top-10% 完全相同（51.30%），但把表现从 AIME24 向 AIME25 重新分配：AIME24 低 1.56 pp，AIME25 高 1.56 pp。它优于 Dense（+1.82 pp）和 Random-10%（+0.83 pp），却尚不能证明总体优于固定 Top-10%。</p>
+          </div>
+          <div class="card">
+            <h3 style="margin-top:0">最重要的边界</h3>
+            <p>当前 mass-quota 只在训练期间使用的 AIME24/25 上验证；AIME26、HMMT Nov 2025、HMMT Feb 2026 的 held-out 评测尚未运行。最终结论应视为<strong>验证集观察</strong>，不是泛化结论。</p>
+          </div>
+        </div>
+        <div class="callout good"><b>机制验证成功：</b>算法不是“近似覆盖”——300 个 step 的平均覆盖率为 50.073954%，同时实际预算会随 response 自适应，平均保留 11.391% token。</div>
+      </section>
+
+      <section id="question">
+        <h2>02 · 研究问题</h2>
+        <div class="grid two">
+          <div class="card">
+            <h3 style="margin-top:0">固定 Top-10% 的局限</h3>
+            <p>每条 response 都保留相同 token 比例，不关心散度是否集中。若散度由少数尖峰贡献，固定 10% 可能选多；若散度平坦，固定 10% 又可能覆盖不足。</p>
+          </div>
+          <div class="card">
+            <h3 style="margin-top:0">Mass-quota 的假设</h3>
+            <p>真正重要的不是 token 数量，而是保留了多少“教师差异信号”。因此对每条 response 选择能覆盖固定 JSD mass 的最小 token 集合，并对预算设置上下界。</p>
+          </div>
+        </div>
+        <h3>要回答的三个问题</h3>
+        <ol>
+          <li>自适应预算能否稳定覆盖目标 JSD mass？</li>
+          <li>在相同 loss 参考预算下，验证精度是否优于固定 Top-10%？</li>
+          <li>动态 token 数量是否引入梯度尺度、长度偏置或训练稳定性问题？</li>
+        </ol>
+      </section>
+
+      <section id="pipeline">
+        <h2>03 · 实验全景</h2>
+        <div class="flow">
+          <div class="flow-step"><b>Step-1</b>复现论文预训练模型的 AIME/HMMT 指标</div>
+          <div class="flow-step"><b>数据</b>Skywork-OR1 Math<br>105,055 → 105,006</div>
+          <div class="flow-step"><b>Rollout</b>Qwen3-1.7B<br>每题 4 responses</div>
+          <div class="flow-step"><b>Delta-OPD</b>后 RL teacher − pre-RL teacher reference</div>
+          <div class="flow-step"><b>选择</b>Dense / Top-10 / Random-10 / Mass-quota</div>
+          <div class="flow-step"><b>训练</b>300 steps<br>8 × H200</div>
+          <div class="flow-step"><b>验证</b>AIME24 + AIME25<br>每 20 step × 32</div>
+        </div>
+        <div class="callout"><b>两层证据：</b>Step-1 检查环境与论文结果能否复现；Step-2 在同一训练设置下比较 token 选择策略。最新 mass-quota 是 Step-2 的扩展实验。</div>
+        <h3>模型角色</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>角色</th><th>模型</th><th>用途</th></tr></thead>
+          <tbody>
+            <tr><td>Student / Actor</td><td>Qwen3-1.7B</td><td>生成 response 并接受选择性监督</td></tr>
+            <tr><td>Post-RL Teacher</td><td>JustRL-DeepSeek-1.5B</td><td>提供蒸馏目标与 reward signal</td></tr>
+            <tr><td>Pre-RL Reference</td><td>DeepSeek-R1-Distill-Qwen-1.5B</td><td>构造 teacher 相对 reference 的 delta-OPD 信号</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section id="config">
+        <h2>04 · 完整训练配置</h2>
+        <div class="grid two">
+          <div class="table-wrap"><table>
+            <thead><tr><th colspan="2">实验与优化</th></tr></thead>
+            <tbody>
+              <tr><td>Experiment</td><td class="mono">justrl_qwen3_1p7b_js_mass_quota_kl_8xh200</td></tr>
+              <tr><td>Advantage estimator</td><td><code>token_reward_direct</code></td></tr>
+              <tr><td>Total steps / epochs</td><td>300 / 2（由 steps 截断）</td></tr>
+              <tr><td>Learning rate</td><td><code>1e-6</code></td></tr>
+              <tr><td>Train / mini batch</td><td>128 / 128</td></tr>
+              <tr><td>Micro batch / GPU</td><td>1，dynamic batch 开启</td></tr>
+              <tr><td>Loss aggregation</td><td><code>token-mean</code></td></tr>
+              <tr><td>Model dtype</td><td><code>fp32</code></td></tr>
+              <tr><td>KL</td><td>启用 low-var KL；初始 2.5；adaptive 0.5–2.5</td></tr>
+              <tr><td>Logger</td><td>Console only；未使用 W&amp;B</td></tr>
+            </tbody>
+          </table></div>
+          <div class="table-wrap"><table>
+            <thead><tr><th colspan="2">Rollout 与验证</th></tr></thead>
+            <tbody>
+              <tr><td>Prompt / response max</td><td>1,024 / 2,048 tokens</td></tr>
+              <tr><td>Responses per prompt</td><td>4</td></tr>
+              <tr><td>Temperature</td><td>1.0；teacher 1.0</td></tr>
+              <tr><td>Top-K log-prob</td><td>16；<code>only_stu</code></td></tr>
+              <tr><td>Reward weighting</td><td><code>student_p</code></td></tr>
+              <tr><td>Validation</td><td>AIME24 + AIME25；N=32</td></tr>
+              <tr><td>Validation max response</td><td>31,744 tokens</td></tr>
+              <tr><td>Test / save frequency</td><td>每 20 steps</td></tr>
+              <tr><td>vLLM max model len</td><td>32,768</td></tr>
+              <tr><td>Max batched tokens</td><td>65,536</td></tr>
+            </tbody>
+          </table></div>
+        </div>
+        <h3>Mass-quota 专属参数</h3>
+        <div class="table-wrap"><table>
+          <thead><tr><th>参数</th><th>值</th><th>含义</th></tr></thead>
+          <tbody>
+            <tr><td><code>JS_TOKEN_SELECTION_MODE</code></td><td><code>mass_quota</code></td><td>按 response 内 JSD mass 选择</td></tr>
+            <tr><td><code>JS_MASS_FRACTION</code></td><td>0.50</td><td>目标覆盖 50% 散度质量</td></tr>
+            <tr><td><code>JS_MASS_MIN_FRACTION</code></td><td>0.02</td><td>每条 response 至少选 2%</td></tr>
+            <tr><td><code>JS_MASS_MAX_FRACTION</code></td><td>0.25</td><td>每条 response 最多选 25%</td></tr>
+            <tr><td><code>JS_TOP_FRACTION</code></td><td>0.10</td><td>仅作为固定 loss 参考预算</td></tr>
+            <tr><td><code>JS_BUDGET_NORMALIZE</code></td><td>True</td><td>消除动态 keep ratio 对更新尺度的影响</td></tr>
+            <tr><td>Aggregation</td><td><code>response-agg</code></td><td>每条 response 独立排序与累计</td></tr>
+          </tbody>
+        </table></div>
+        <details><summary>高级系统配置</summary><div>
+          <ul>
+            <li>1 node × 8 H200；tensor parallel=1；Ulysses sequence parallel=1。</li>
+            <li>Actor gradient checkpointing 与 activation offload 开启；actor param/optimizer offload 关闭；reference param offload 开启。</li>
+            <li>vLLM GPU memory utilization=0.75，chunked prefill 与 prefix caching 开启，cudagraph=<code>FULL_DECODE_ONLY</code>。</li>
+            <li><code>MANAGE_RAY=False</code>，由 verl 启动私有本地 Ray；<code>PYTHONFAULTHANDLER=1</code>。</li>
+            <li>全局容器的 ModelScope 开关被显式覆盖：<code>VLLM_USE_MODELSCOPE=False</code>。</li>
+          </ul>
+        </div></details>
+      </section>
+
+      <section id="algorithm">
+        <h2>05 · Mass-quota 算法与实现</h2>
+        <div class="flow">
+          <div class="flow-step"><b>1 · 有效 token</b>应用 response mask，忽略 padding</div>
+          <div class="flow-step"><b>2 · 截断异常值</b>JSD clamp 到 [0, ln2]</div>
+          <div class="flow-step"><b>3 · 稳定排序</b>每条 response 按 JSD 降序</div>
+          <div class="flow-step"><b>4 · 累计质量</b>求累计 JSD mass</div>
+          <div class="flow-step"><b>5 · 最小集合</b>首次达到总 mass 的 50%</div>
+          <div class="flow-step"><b>6 · 预算边界</b>keep count clamp 到 2%–25%</div>
+          <div class="flow-step"><b>7 · Loss 归一</b>缩放到固定 10% 参考预算</div>
+        </div>
+        <h3>数学定义</h3>
+        <div class="formula mono">
+          K<sub>mass</sub> = min { k : Σ<sub>i=1..k</sub> s<sub>(i)</sub> ≥ ρ Σ<sub>t∈valid</sub> s<sub>t</sub> }<br>
+          K = clamp(K<sub>mass</sub>, ceil(0.02L), ceil(0.25L)), ρ = 0.5<br>
+          budget_scale = K / (0.10L)<br>
+          token_mean_loss × budget_scale = selected_loss_sum / (0.10L)
+        </div>
+        <p>这里的关键是最后一行：不归一时，选择 token 越少，<code>token-mean</code> 的分母越小，更新尺度会悄悄变化。乘上 <code>K/(0.10L)</code> 后，所有 response 都等价于用固定 10% 参考预算做分母。</p>
+        <details><summary>伪代码</summary><div><pre>for response in batch:
+    scores = clamp(js_divergence[valid_tokens], 0, ln(2))
+    order = stable_argsort(scores, descending=True)
+    if sum(scores) &lt;= 0:
+        k = ceil(0.02 * valid_length)
+    else:
+        k = first_index(cumsum(scores[order]) &gt;= 0.50 * sum(scores)) + 1
+    k = clamp(k, ceil(0.02 * valid_length), ceil(0.25 * valid_length))
+    loss_mask[order[:k]] = True
+
+budget_scale = selected_tokens / (0.10 * valid_tokens)
+loss = token_mean(selected_loss) * budget_scale</pre></div></details>
+        <div class="callout warn"><b>实现细节：</b>JSD 理论上不超过 ln2，但已有日志出现过 5.59 的异常值。实现先 clamp，避免单个异常 token 吞掉整个 quota；相同分数使用 stable sort，保证确定性。</div>
+      </section>
+
+      <section id="step1">
+        <h2>06 · Step-1：环境与论文复现</h2>
+        <p>Step-1 直接评估已有模型，覆盖 AIME24/25、held-out AIME26 与两个 HMMT 集。所有可比单元格都在论文结果 ±3 pp 内，说明模型、数据与评估路径基本可信。</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>模型</th><th>来源</th><th class="num">AIME24</th><th class="num">AIME25</th><th class="num">AIME26</th><th class="num">HMMT pooled</th><th class="num">Held-out Avg</th><th class="num">Val24/25</th></tr></thead>
+          <tbody>
+            <tr><td rowspan="2">Base</td><td>ours</td><td class="num">48.2</td><td class="num">34.7</td><td class="num">36.9</td><td class="num">28.1</td><td class="num">30.9</td><td class="num">41.5</td></tr>
+            <tr><td>paper</td><td class="num">49.3</td><td class="num">36.7</td><td class="num">37.7</td><td class="num">28.2</td><td class="num">31.3</td><td class="num">43.0</td></tr>
+            <tr><td rowspan="2">Direct-OPD</td><td>ours</td><td class="num">57.8</td><td class="num">43.5</td><td class="num">44.2</td><td class="num">31.7</td><td class="num">35.7</td><td class="num">50.7</td></tr>
+            <tr><td>paper</td><td class="num">59.7</td><td class="num">42.9</td><td class="num">45.4</td><td class="num">32.0</td><td class="num">36.4</td><td class="num">51.3</td></tr>
+            <tr class="highlight"><td rowspan="2">Top-10%</td><td>ours</td><td class="num">59.4</td><td class="num">43.2</td><td class="num">46.5</td><td class="num">31.9</td><td class="num">36.6</td><td class="num">51.3</td></tr>
+            <tr><td>paper</td><td class="num">61.4</td><td class="num">44.5</td><td class="num">47.4</td><td class="num">32.9</td><td class="num">37.6</td><td class="num">52.9</td></tr>
+            <tr><td>Random-10%</td><td>ours</td><td class="num">57.3</td><td class="num">41.2</td><td class="num">45.3</td><td class="num">31.2</td><td class="num">35.8</td><td class="num">49.3</td></tr>
+          </tbody>
+        </table></div>
+        <p class="small muted">HMMT pooled 按 Nov 30 题、Feb 33 题加权；Held-out Avg 按 AIME26 30 + HMMT Nov 30 + HMMT Feb 33 共 93 题加权。表中单位为百分点。</p>
+      </section>
+
+      <section id="step2">
+        <h2>07 · Step-2：四种训练策略对比</h2>
+        <div class="card chart"><h3 style="margin-top:0">最终 step 300</h3><div id="finalBars"></div></div>
+        <div class="table-wrap" style="margin-top:16px"><table>
+          <thead><tr><th>方法</th><th class="num">AIME24</th><th class="num">AIME25</th><th class="num">平均</th><th class="num">对 Mass 平均差</th></tr></thead>
+          <tbody>
+            <tr><td>Dense</td><td class="num">57.29%</td><td class="num">41.67%</td><td class="num">49.48%</td><td class="num down">−1.82 pp</td></tr>
+            <tr><td>Random-10%</td><td class="num">57.81%</td><td class="num">43.13%</td><td class="num">50.47%</td><td class="num down">−0.83 pp</td></tr>
+            <tr><td>固定 Top-10%</td><td class="num"><b>59.90%</b></td><td class="num">42.71%</td><td class="num"><b>51.30%</b></td><td class="num">0.00 pp</td></tr>
+            <tr class="highlight"><td>Mass-quota</td><td class="num">58.33%</td><td class="num"><b>44.27%</b></td><td class="num"><b>51.30%</b></td><td class="num">—</td></tr>
+          </tbody>
+        </table></div>
+        <div class="grid two" style="margin-top:16px">
+          <div class="card chart"><h3 style="margin-top:0">验证均值随 checkpoint 变化</h3><div id="valCurve"></div></div>
+          <div class="card">
+            <h3 style="margin-top:0">最终不等于峰值</h3>
+            <div class="table-wrap"><table>
+              <thead><tr><th>方法</th><th class="num">峰值</th><th class="num">Step</th><th class="num">最终</th></tr></thead>
+              <tbody>
+                <tr><td>Dense</td><td class="num">50.94%</td><td class="num">220/260</td><td class="num">49.48%</td></tr>
+                <tr><td>Top-10%</td><td class="num"><b>52.76%</b></td><td class="num">200</td><td class="num">51.30%</td></tr>
+                <tr><td>Random-10%</td><td class="num">51.25%</td><td class="num">100</td><td class="num">50.47%</td></tr>
+                <tr class="highlight"><td>Mass-quota</td><td class="num">52.34%</td><td class="num">80</td><td class="num">51.30%</td></tr>
+              </tbody>
+            </table></div>
+            <p class="small muted">若按 AIME24/25 选 checkpoint，Mass 应优先考察 step 80；但它是验证集最优，仍需 held-out 集决定最终选择。</p>
+          </div>
+        </div>
+        <div class="callout"><b>解释：</b>Mass-quota 没有提高最终总体均值，但减少了 AIME24/AIME25 之间的偏斜。它相对 Top-10% 在 AIME25 +1.56 pp，同时在 AIME24 −1.56 pp，呈现“重新分配”而不是净增益。</div>
+      </section>
+
+      <section id="dynamics">
+        <h2>08 · Mass-quota 训练动力学</h2>
+        <div class="grid two">
+          <div class="card chart"><h3 style="margin-top:0">实际 token 预算</h3><div id="keepCurve"></div><p class="small muted">虚线为固定 10% 参考预算；全程平均 11.391%，范围 10.694%–12.129%。</p></div>
+          <div class="card chart"><h3 style="margin-top:0">JSD mass 覆盖精度</h3><div id="massCurve"></div><p class="small muted">目标为 50%；均值 50.073954%，范围 50.063531%–50.091278%。</p></div>
+          <div class="card chart"><h3 style="margin-top:0">Adaptive KL 系数与 Actor entropy</h3><div id="klCurve"></div></div>
+          <div class="card chart"><h3 style="margin-top:0">每步核心训练耗时</h3><div id="timeCurve"></div><p class="small muted">不含每 20 step 的长验证；300 步均值 51.40s，范围 48.99–58.14s。</p></div>
+        </div>
+        <h3>稳定性读数</h3>
+        <div class="grid four">
+          <div class="card stat"><div class="value">1.139×</div><div class="label">平均 budget scale</div></div>
+          <div class="card stat"><div class="value">5.17</div><div class="label">平均 grad norm</div><div class="delta">step 1: 33.37 → step 300: 3.20</div></div>
+          <div class="card stat"><div class="value">0.582</div><div class="label">最终 actor entropy</div><div class="delta">step 1: 0.252</div></div>
+          <div class="card stat"><div class="value">1.753</div><div class="label">最终 adaptive KL coef</div><div class="delta">step 1: 2.475</div></div>
+        </div>
+        <div class="callout good"><b>最终 response 预算分布：</b>P10=10.56%，P50=11.46%，P90=12.35%；与 response 长度的相关系数仅 0.070。没有看到长 response 被系统性饿死的强信号。</div>
+        <div class="callout warn"><b>公平性提醒：</b>Mass-quota 平均实际保留 11.39%，而固定 Top-10% 是 10%。虽然 loss 用 10% 参考预算归一，但“选择信号量”并非完全同预算；下一轮应加入固定 Top-11.4% 或调低 mass fraction 的匹配预算对照。</div>
+      </section>
+
+      <section id="checkpoints">
+        <h2>09 · 15 个 Checkpoint 轨迹</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Step</th><th>保存时间</th><th class="num">Keep</th><th class="num">Mass</th><th class="num">KL coef</th><th class="num">AIME24</th><th class="num">AIME25</th><th class="num">Avg</th></tr></thead>
+          <tbody>
+            <tr><td>20</td><td>11:00:44</td><td class="num">11.52%</td><td class="num">50.070%</td><td class="num">2.045</td><td class="num">55.83%</td><td class="num">39.38%</td><td class="num">47.60%</td></tr>
+            <tr><td>40</td><td>11:54:58</td><td class="num">11.33%</td><td class="num">50.073%</td><td class="num">1.672</td><td class="num">56.46%</td><td class="num">41.56%</td><td class="num">49.01%</td></tr>
+            <tr><td>60</td><td>12:47:10</td><td class="num">11.32%</td><td class="num">50.072%</td><td class="num">1.368</td><td class="num">58.96%</td><td class="num">42.71%</td><td class="num">50.83%</td></tr>
+            <tr class="best"><td><b>80</b></td><td>13:38:27</td><td class="num">11.28%</td><td class="num">50.072%</td><td class="num">1.572</td><td class="num"><b>60.00%</b></td><td class="num"><b>44.69%</b></td><td class="num"><b>52.34%</b></td></tr>
+            <tr><td>100</td><td>14:26:59</td><td class="num">11.77%</td><td class="num">50.070%</td><td class="num">1.602</td><td class="num">56.88%</td><td class="num">44.58%</td><td class="num">50.73%</td></tr>
+            <tr><td>120</td><td>15:16:10</td><td class="num">11.70%</td><td class="num">50.067%</td><td class="num">1.734</td><td class="num">57.29%</td><td class="num">42.29%</td><td class="num">49.79%</td></tr>
+            <tr><td>140</td><td>16:05:58</td><td class="num">11.73%</td><td class="num">50.064%</td><td class="num">1.698</td><td class="num">58.33%</td><td class="num">43.23%</td><td class="num">50.78%</td></tr>
+            <tr><td>160</td><td>16:55:37</td><td class="num">11.36%</td><td class="num">50.071%</td><td class="num">1.696</td><td class="num">57.29%</td><td class="num">41.35%</td><td class="num">49.32%</td></tr>
+            <tr><td>180</td><td>17:45:50</td><td class="num">11.28%</td><td class="num">50.076%</td><td class="num">1.444</td><td class="num">58.44%</td><td class="num">43.54%</td><td class="num">50.99%</td></tr>
+            <tr><td>200</td><td>18:38:32</td><td class="num">11.68%</td><td class="num">50.072%</td><td class="num">1.626</td><td class="num">60.31%</td><td class="num">43.02%</td><td class="num">51.67%</td></tr>
+            <tr><td>220</td><td>19:28:53</td><td class="num">10.98%</td><td class="num">50.085%</td><td class="num">1.725</td><td class="num">59.69%</td><td class="num">41.56%</td><td class="num">50.63%</td></tr>
+            <tr><td>240</td><td>20:18:37</td><td class="num">11.60%</td><td class="num">50.077%</td><td class="num">1.656</td><td class="num">59.69%</td><td class="num">42.92%</td><td class="num">51.30%</td></tr>
+            <tr><td>260</td><td>21:07:18</td><td class="num">11.49%</td><td class="num">50.082%</td><td class="num">1.722</td><td class="num">60.00%</td><td class="num">41.67%</td><td class="num">50.83%</td></tr>
+            <tr><td>280</td><td>21:55:10</td><td class="num">11.48%</td><td class="num">50.080%</td><td class="num">1.720</td><td class="num">58.54%</td><td class="num">41.98%</td><td class="num">50.26%</td></tr>
+            <tr class="highlight"><td><b>300</b></td><td>22:44:08</td><td class="num">11.54%</td><td class="num">50.068%</td><td class="num">1.753</td><td class="num">58.33%</td><td class="num">44.27%</td><td class="num">51.30%</td></tr>
+          </tbody>
+        </table></div>
+        <p class="small muted">成功 run 于 2026-11-05 10:39 左右启动，22:44 完成；最终验证耗时 1,908.7s（约 31.8 分钟），最终保存耗时 15.4s。</p>
+      </section>
+
+      <section id="incidents">
+        <h2>10 · 启动故障与修复复盘</h2>
+        <p>失败启动全部发生在成功 run 之前；成功 run 从头训练并完成 300 steps。保留这些记录有助于下一次快速排障。</p>
+        <div class="timeline">
+          <div class="event fail"><time>08:54</time><b>错误 Python：缺少 tensordict</b><span class="muted">Launcher 的 <code>command -v python</code> 指向系统解释器。修复：显式使用项目 <code>.venv/bin/python</code>。</span></div>
+          <div class="event fail"><time>随后</time><b>Worktree sampler 版本不一致</b><span class="muted"><code>main_ppo.py</code> 引用了 <code>SequentialOffsetSampler</code>，worktree 文件缺少定义。修复：同步主工作区已跑通实现。</span></div>
+          <div class="event fail"><time>10:21</time><b>Ray 初始化 ENOMEM</b><span class="muted"><code>faulthandler.enable()</code> 抛出 Cannot allocate memory。修复：沿用前三组配置 <code>PYTHONFAULTHANDLER=1</code>。</span></div>
+          <div class="event fail"><time>10:25</time><b>容器全局开启 ModelScope</b><span class="muted">vLLM 尝试导入未安装的 <code>modelscope</code>。模型均为本地路径，修复为 <code>VLLM_USE_MODELSCOPE=False</code>。</span></div>
+          <div class="event fail"><time>10:31</time><b>首步 metrics ragged array</b><span class="muted">长度相关系数只在“可定义”micro-batch 记录，8 rank 列表长度不同。修复：不可定义时记录 0，确保每批标量结构一致。</span></div>
+          <div class="event ok"><time>10:39 → 22:44</time><b>成功 run</b><span class="muted">300 steps、15 checkpoints、最终验证与完整 FSDP shards 全部落盘。</span></div>
+        </div>
+        <div class="callout warn"><b>代码状态：</b>核心 mass-quota 在 commit <code>ada4fe4</code>；sampler 与 metric-shape 两个修复仍是 worktree 的未提交修改。为了真正可复现，应先将这 19 行变更提交。</div>
+        <div class="callout"><b>测试状态：</b>mass mask 与 budget normalization 有专门测试文件，但该虚拟环境当时没有安装 <code>pytest</code>；实际完成了语法、导入与逻辑 smoke check，并由 300-step end-to-end run 验证。严格流程仍应补跑单测。</div>
+      </section>
+
+      <section id="conclusions">
+        <h2>11 · 结论、解释与边界</h2>
+        <div class="grid three">
+          <div class="card"><h3 style="margin-top:0">可以确认</h3><ul><li>50% mass quota 实现准确且稳定。</li><li>动态预算训练可完整跑通 300 steps。</li><li>最终优于 Dense 与 Random-10%。</li><li>AIME25 是四组最终结果最高。</li></ul></div>
+          <div class="card"><h3 style="margin-top:0">尚不能确认</h3><ul><li>不能宣称总体优于固定 Top-10%。</li><li>不能宣称 held-out 泛化更好。</li><li>不能排除单 seed 与采样噪声。</li><li>不能称为严格等 token 预算对照。</li></ul></div>
+          <div class="card"><h3 style="margin-top:0">最合理解释</h3><ul><li>自适应预算改变了监督信号分布。</li><li>它更利于 AIME25、略损 AIME24。</li><li>平均预算 11.39% 说明 50% mass 不等于 10% token。</li><li>验证曲线波动要求谨慎选 checkpoint。</li></ul></div>
+        </div>
+        <h3>最终判断</h3>
+        <p>这是一个<strong>机制成立、训练稳定、结果有竞争力，但尚未形成净胜结论</strong>的实验。Mass-quota 的研究价值不在于这一次最终均值超过了谁，而在于它成功把“固定 token 比例”改写为“固定信息质量覆盖”，并留下了可测量的预算分布与长度偏置指标。</p>
+      </section>
+
+      <section id="next">
+        <h2>12 · 下一步实验优先级</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>优先级</th><th>实验</th><th>为什么</th><th>推荐设计</th></tr></thead>
+          <tbody>
+            <tr><td><span class="tag">P0</span></td><td>Held-out 评测</td><td>当前最大证据缺口</td><td>导出 step 80 与 300；AIME26 + HMMT Nov/Feb，N=32</td></tr>
+            <tr><td><span class="tag">P0</span></td><td>匹配实际 token 预算</td><td>Mass 平均 11.39%，不是严格 10%</td><td>固定 Top-11.4% vs Mass-50%；或调 ρ 使均值≈10%</td></tr>
+            <tr><td><span class="tag">P1</span></td><td>多随机种子</td><td>1 pp 级差距可能是采样波动</td><td>至少 seeds 3 个，报告均值与标准差</td></tr>
+            <tr><td><span class="tag">P1</span></td><td>Quota 扫描</td><td>ρ=0.5 只是一个点</td><td>ρ∈{0.4,0.5,0.6}，同时记录实际 keep ratio</td></tr>
+            <tr><td><span class="tag">P1</span></td><td>Normalization ablation</td><td>验证固定参考预算是否必要</td><td><code>JS_BUDGET_NORMALIZE</code> True vs False</td></tr>
+            <tr><td><span class="tag">P2</span></td><td>边界消融</td><td>平坦/尖峰 response 可能受上下界主导</td><td>[1%,25%]、[2%,20%]、[2%,30%]</td></tr>
+            <tr><td><span class="tag">P2</span></td><td>统计检验</td><td>验证差异是否可靠</td><td>对题目做 paired bootstrap，报告 95% CI</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section id="reproduce">
+        <h2>13 · 复现命令</h2>
+        <h3>重新运行本实验</h3>
+        <pre>cd /mnt/workspace/data/mayue/research/S2D-OPD/.claude/worktrees/js-mass-quota
+
+export PYTHON_BIN=/mnt/workspace/data/mayue/research/S2D-OPD/.venv/bin/python
+export PYTHONFAULTHANDLER=1
+export VLLM_USE_MODELSCOPE=False
+export MODEL_ROOT=/mnt/workspace/data/mayue/research/S2D-OPD/models
+export DATA_ROOT=/mnt/workspace/data/mayue/research/S2D-OPD/datasets
+export ACTOR_MODEL_PATH=/mnt/data-1/models/Qwen3-1.7B
+export MANAGE_RAY=False
+export LOGGER="['console']"
+export MAX_VAL_RESP_LENGTH=31744
+
+bash scripts/train_justrl_qwen_js_mass_quota.sh</pre>
+        <h3>导出 step 80 / 300 为 Hugging Face 格式</h3>
+        <pre>cd /mnt/workspace/data/mayue/research/S2D-OPD
+export PYTHON_BIN=$PWD/.venv/bin/python
+
+bash scripts/convert_fsdp_to_hf.sh \
+  .claude/worktrees/js-mass-quota/checkpoints/justrl_qwen3_1p7b_js_mass_quota_kl_8xh200/global_step_80 \
+  .claude/worktrees/js-mass-quota/checkpoints/justrl_qwen3_1p7b_js_mass_quota_kl_8xh200/global_step_80_hf
+
+bash scripts/convert_fsdp_to_hf.sh \
+  .claude/worktrees/js-mass-quota/checkpoints/justrl_qwen3_1p7b_js_mass_quota_kl_8xh200/global_step_300 \
+  .claude/worktrees/js-mass-quota/checkpoints/justrl_qwen3_1p7b_js_mass_quota_kl_8xh200/global_step_300_hf</pre>
+        <h3>运行 held-out 评测</h3>
+        <pre>cd /mnt/workspace/data/mayue/research/S2D-OPD/.claude/worktrees/js-mass-quota
+TEST_DATASET="['$PWD/eval/aime26.parquet','$PWD/eval/hmmt_nov_2025.parquet','$PWD/eval/hmmt_feb_2026.parquet']" \
+VAL_N=32 \
+bash scripts/eval.sh /path/to/exported_hf_model</pre>
+        <h3>补跑单测</h3>
+        <pre># 环境需先安装 pytest
+PYTHONPATH=$PWD/verl \
+/mnt/workspace/data/mayue/research/S2D-OPD/.venv/bin/python -m pytest -q \
+  verl/tests/test_js_mass_quota.py</pre>
+      </section>
+
+      <section id="artifacts">
+        <h2>14 · 产物与证据索引</h2>
+        <div class="table-wrap"><table>
+          <thead><tr><th>产物</th><th>路径</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td>成功训练日志</td><td class="path"><a href="../.claude/worktrees/js-mass-quota/logs/justrl_qwen3_1p7b_js_mass_quota_kl_8xh200.log">worktree/logs/...mass_quota...log</a></td><td>6.3 MB，300 steps + 最终验证</td></tr>
+            <tr><td>Checkpoint 根目录</td><td class="path"><code>../.claude/worktrees/js-mass-quota/checkpoints/justrl_qwen3_1p7b_js_mass_quota_kl_8xh200/</code></td><td>308 GB，step 20–300</td></tr>
+            <tr><td>最终 checkpoint</td><td class="path"><code>.../global_step_300/</code></td><td>8 model shards + 8 optimizer shards + extra state</td></tr>
+            <tr><td>最终验证样本</td><td class="path"><code>.../outputs/validation_log/.../300.jsonl</code></td><td>AIME24/25 generation records</td></tr>
+            <tr><td>Mass launcher</td><td class="path"><a href="../.claude/worktrees/js-mass-quota/scripts/train_justrl_qwen_js_mass_quota.sh">scripts/train_justrl_qwen_js_mass_quota.sh</a></td><td>实验专属参数</td></tr>
+            <tr><td>核心实现</td><td class="path"><a href="../.claude/worktrees/js-mass-quota/verl/verl/workers/actor/dp_actor.py">verl/workers/actor/dp_actor.py</a></td><td>mask、normalization、metrics</td></tr>
+            <tr><td>单测</td><td class="path"><a href="../.claude/worktrees/js-mass-quota/verl/tests/test_js_mass_quota.py">verl/tests/test_js_mass_quota.py</a></td><td>mask/config/budget scale</td></tr>
+            <tr><td>失败启动日志</td><td class="path"><code>worktree/logs/*.failed_*.log</code></td><td>解释器、Ray、ModelScope、ragged metrics</td></tr>
+            <tr><td>前三组日志</td><td class="path"><code>../logs/step2_{dense,top10,random10}.log</code></td><td>同口径对照</td></tr>
+            <tr><td>本报告</td><td class="path"><code>reports/s2d_opd_mass_quota_experiment_report_20261106.html</code></td><td>单文件、离线、可打印</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section id="glossary">
+        <h2>15 · 术语表</h2>
+        <div class="grid two">
+          <div class="card"><b>JSD / divergence mass</b><p class="muted">Jensen–Shannon divergence；这里把每个 token 的 JSD 当作非负“信息质量”，总和就是 response 的 divergence mass。</p></div>
+          <div class="card"><b>Selective supervision</b><p class="muted">只让一部分 response token 参与 actor loss，目标是把更新集中在更有教师差异信号的位置。</p></div>
+          <div class="card"><b>Delta-OPD</b><p class="muted">使用 post-RL teacher 与 pre-RL reference 的差异构造 token 级直接偏好/蒸馏信号。</p></div>
+          <div class="card"><b>Budget normalization</b><p class="muted">把动态选中 token 的 token-mean loss 重新缩放到固定参考 token 数，避免预算本身改变梯度尺度。</p></div>
+          <div class="card"><b>Avg@32</b><p class="muted">每道题采样 32 个 response 后的平均准确率；不是 pass@k，也不是 majority vote。</p></div>
+          <div class="card"><b>Validation vs held-out</b><p class="muted">AIME24/25 在训练期间反复使用，属于 validation；AIME26/HMMT 才是本项目预留 held-out 集。</p></div>
+        </div>
+      </section>
+    </div>
+
+    <footer>基于本地代码、日志与 checkpoint 自动核对后整理 · 数据截止 2026-11-05 22:44 CST · 单文件离线报告</footer>
+  </main>
+</div>
+
+<script>
+  const COLORS = ['#006d77','#ee6c4d','#5c6ac4','#2a9d8f','#e9c46a'];
+  const steps = [20,40,60,80,100,120,140,160,180,200,220,240,260,280,300];
+  const validation = {
+    dense: [46.198,46.927,49.427,49.844,50.417,50.625,null,47.708,48.698,49.427,50.938,49.635,50.938,50.313,49.479],
+    top10: [48.750,49.271,50.781,51.146,50.677,51.979,51.042,46.094,52.031,52.760,50.417,51.198,52.083,50.781,51.302],
+    random: [44.844,47.188,48.073,48.750,51.250,50.104,50.365,50.156,50.521,49.271,49.479,50.781,49.323,49.896,50.469],
+    mass: [47.604,49.010,50.833,52.344,50.729,49.792,50.781,49.323,50.990,51.667,50.625,51.302,50.833,50.260,51.302]
+  };
+  const massCP = [
+    {s:20,keep:11.523,mass:50.070,kl:2.045,ent:.300,t:52.408},
+    {s:40,keep:11.328,mass:50.073,kl:1.672,ent:.388,t:51.717},
+    {s:60,keep:11.321,mass:50.072,kl:1.368,ent:.453,t:51.321},
+    {s:80,keep:11.276,mass:50.072,kl:1.572,ent:.497,t:52.047},
+    {s:100,keep:11.775,mass:50.070,kl:1.602,ent:.472,t:51.798},
+    {s:120,keep:11.702,mass:50.067,kl:1.734,ent:.483,t:52.135},
+    {s:140,keep:11.728,mass:50.064,kl:1.698,ent:.475,t:51.485},
+    {s:160,keep:11.357,mass:50.071,kl:1.696,ent:.483,t:51.512},
+    {s:180,keep:11.284,mass:50.076,kl:1.444,ent:.574,t:51.809},
+    {s:200,keep:11.680,mass:50.072,kl:1.626,ent:.612,t:50.342},
+    {s:220,keep:10.976,mass:50.085,kl:1.725,ent:.558,t:50.266},
+    {s:240,keep:11.595,mass:50.077,kl:1.656,ent:.587,t:50.814},
+    {s:260,keep:11.486,mass:50.082,kl:1.722,ent:.572,t:50.356},
+    {s:280,keep:11.483,mass:50.080,kl:1.720,ent:.575,t:50.058},
+    {s:300,keep:11.541,mass:50.068,kl:1.753,ent:.582,t:51.678}
+  ];
+
+  function css(name){ return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+  function nice(v, digits=1){ return Number(v).toFixed(digits); }
+
+  function lineChart(target, x, series, opt={}) {
+    const el = document.getElementById(target); if (!el) return;
+    const W=760,H=310,L=52,R=18,T=20,B=42;
+    const vals=series.flatMap(s=>s.values.filter(v=>v!==null && Number.isFinite(v)));
+    let ymin=opt.ymin ?? Math.min(...vals), ymax=opt.ymax ?? Math.max(...vals);
+    const pad=(ymax-ymin || 1)*.12; if(opt.ymin==null)ymin-=pad; if(opt.ymax==null)ymax+=pad;
+    const X=i=>L+i*(W-L-R)/(x.length-1), Y=v=>T+(ymax-v)*(H-T-B)/(ymax-ymin);
+    let svg=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${opt.label||'line chart'}">`;
+    for(let j=0;j<=4;j++){const v=ymin+(ymax-ymin)*j/4, y=Y(v);svg+=`<line x1="${L}" y1="${y}" x2="${W-R}" y2="${y}" stroke="${css('--line')}"/><text x="${L-8}" y="${y+4}" text-anchor="end" fill="${css('--muted')}" font-size="11">${nice(v,opt.digits??1)}</text>`;}
+    x.forEach((v,i)=>{if(i%Math.ceil(x.length/7)===0||i===x.length-1)svg+=`<text x="${X(i)}" y="${H-13}" text-anchor="middle" fill="${css('--muted')}" font-size="11">${v}</text>`;});
+    if(opt.reference!=null){const y=Y(opt.reference);svg+=`<line x1="${L}" y1="${y}" x2="${W-R}" y2="${y}" stroke="${css('--warn')}" stroke-width="1.5" stroke-dasharray="6 5"/>`;}
+    series.forEach((s,si)=>{
+      let d='',open=false;
+      s.values.forEach((v,i)=>{if(v===null||!Number.isFinite(v)){open=false;return;}d+=(open?' L ':' M ')+X(i)+' '+Y(v);open=true;});
+      svg+=`<path d="${d}" fill="none" stroke="${s.color||COLORS[si]}" stroke-width="2.5" stroke-linejoin="round"/>`;
+      s.values.forEach((v,i)=>{if(v!==null&&Number.isFinite(v))svg+=`<circle cx="${X(i)}" cy="${Y(v)}" r="3" fill="${s.color||COLORS[si]}"><title>${s.name} · step ${x[i]}: ${nice(v,opt.tipDigits??3)}</title></circle>`;});
+    });
+    svg+=`<text x="${(L+W-R)/2}" y="${H-1}" text-anchor="middle" fill="${css('--muted')}" font-size="11">step</text></svg>`;
+    svg+=`<div class="legend">${series.map((s,i)=>`<span style="--c:${s.color||COLORS[i]}">${s.name}</span>`).join('')}</div>`;
+    el.innerHTML=svg;
+  }
+
+  function groupedBars(target, groups, metrics) {
+    const el=document.getElementById(target); if(!el)return;
+    const W=760,H=320,L=52,R=18,T=20,B=52,max=65,min=35;
+    const Y=v=>T+(max-v)*(H-T-B)/(max-min), groupW=(W-L-R)/groups.length, barW=Math.min(30,groupW/(metrics.length+1));
+    let svg=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="final benchmark comparison">`;
+    for(let v=35;v<=65;v+=5){let y=Y(v);svg+=`<line x1="${L}" y1="${y}" x2="${W-R}" y2="${y}" stroke="${css('--line')}"/><text x="${L-7}" y="${y+4}" text-anchor="end" fill="${css('--muted')}" font-size="11">${v}%</text>`;}
+    groups.forEach((g,gi)=>{const center=L+groupW*(gi+.5);metrics.forEach((m,mi)=>{const v=g[m.key],x=center+(mi-(metrics.length-1)/2)*(barW+4)-barW/2,y=Y(v);svg+=`<rect x="${x}" y="${y}" width="${barW}" height="${Y(min)-y}" rx="3" fill="${m.color}"><title>${g.name} · ${m.name}: ${v.toFixed(2)}%</title></rect>`;});svg+=`<text x="${center}" y="${H-19}" text-anchor="middle" fill="${css('--muted')}" font-size="11">${g.name}</text>`;});
+    svg+=`</svg><div class="legend">${metrics.map(m=>`<span style="--c:${m.color}">${m.name}</span>`).join('')}</div>`;el.innerHTML=svg;
+  }
+
+  function drawAll(){
+    groupedBars('finalBars',[
+      {name:'Dense',a24:57.29,a25:41.67,avg:49.48},{name:'Random-10',a24:57.81,a25:43.13,avg:50.47},{name:'Top-10',a24:59.90,a25:42.71,avg:51.30},{name:'Mass',a24:58.33,a25:44.27,avg:51.30}
+    ],[{key:'a24',name:'AIME24',color:COLORS[0]},{key:'a25',name:'AIME25',color:COLORS[1]},{key:'avg',name:'平均',color:COLORS[2]}]);
+    lineChart('valCurve',steps,[{name:'Dense',values:validation.dense},{name:'Top-10%',values:validation.top10},{name:'Random-10%',values:validation.random},{name:'Mass-quota',values:validation.mass}],{ymin:43,ymax:54,digits:0,tipDigits:2,label:'validation average trajectory'});
+    lineChart('keepCurve',massCP.map(d=>d.s),[{name:'Mass 实际 keep %',values:massCP.map(d=>d.keep),color:COLORS[0]}],{ymin:9.5,ymax:12.5,reference:10,digits:1,tipDigits:3,label:'token keep ratio'});
+    lineChart('massCurve',massCP.map(d=>d.s),[{name:'Selected JSD mass %',values:massCP.map(d=>d.mass),color:COLORS[3]}],{ymin:50.05,ymax:50.10,reference:50,digits:2,tipDigits:4,label:'selected divergence mass'});
+    lineChart('klCurve',massCP.map(d=>d.s),[{name:'Adaptive KL coef',values:massCP.map(d=>d.kl),color:COLORS[2]},{name:'Actor entropy',values:massCP.map(d=>d.ent),color:COLORS[1]}],{ymin:.2,ymax:2.2,digits:1,tipDigits:3,label:'KL and entropy'});
+    lineChart('timeCurve',massCP.map(d=>d.s),[{name:'Core step seconds',values:massCP.map(d=>d.t),color:COLORS[4]}],{ymin:48,ymax:54,digits:0,tipDigits:2,label:'step time'});
+  }
+
+  const themeBtn=document.getElementById('themeBtn');
+  themeBtn.addEventListener('click',()=>{const root=document.documentElement;root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';localStorage.setItem('s2d-theme',root.dataset.theme);drawAll();});
+  const saved=localStorage.getItem('s2d-theme'); if(saved)document.documentElement.dataset.theme=saved;
+  const links=[...document.querySelectorAll('#toc a')];
+  const observer=new IntersectionObserver(entries=>{entries.forEach(e=>{if(e.isIntersecting){links.forEach(a=>a.classList.toggle('active',a.getAttribute('href')==='#'+e.target.id));}});},{rootMargin:'-20% 0px -70% 0px'});
+  document.querySelectorAll('section[id]').forEach(s=>observer.observe(s));
+  drawAll();
+</script>
+</body>
+</html>

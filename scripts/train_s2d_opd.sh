@@ -91,6 +91,7 @@ NUM_NODES=${NUM_NODES:-1}
 LOGGER=${LOGGER:-"['console', 'wandb']"}
 REWARD_MODEL_ENABLE=${REWARD_MODEL_ENABLE:-True}
 TEACHER_REF_REWARD_MODEL_ENABLE=${TEACHER_REF_REWARD_MODEL_ENABLE:-True}
+REWARD_MODE=${REWARD_MODE:-delta_opd}
 VAL_BEFORE_TRAIN=${VAL_BEFORE_TRAIN:-False}
 VAL_ONLY=${VAL_ONLY:-False}
 LOG_VAL_GENERATIONS=${LOG_VAL_GENERATIONS:-2}
@@ -194,7 +195,7 @@ set +e
   actor_rollout_ref.rollout.temperature="${TEMPERATURE}" \
   actor_rollout_ref.rollout.log_prob_use_dynamic_bsz=True \
   actor_rollout_ref.rollout.log_prob_max_token_len_per_gpu="${ROLLOUT_LOG_PROB_MAX_TOKEN_LEN_PER_GPU}" \
-  +actor_rollout_ref.rollout.reward_mode=delta_opd \
+  +actor_rollout_ref.rollout.reward_mode="${REWARD_MODE}" \
   +actor_rollout_ref.rollout.log_prob_top_k="${LOG_PROB_TOP_K}" \
   +actor_rollout_ref.rollout.top_k_strategy="${TOP_K_STRATEGY}" \
   +actor_rollout_ref.rollout.reward_weight_mode="${REWARD_WEIGHT_MODE}" \

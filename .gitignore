@@ -15,3 +15,7 @@ __pycache__/
 /swanlab_log/
 /results/
 /temp_files/
+
+# local agent / notebook state
+.claude/
+.ipynb_checkpoints/

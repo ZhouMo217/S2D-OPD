@@ -32,6 +32,22 @@ class AbstractSampler(Sampler[int]):
         pass
 
 
+class SequentialOffsetSampler(Sampler[int]):
+    """Sequential sampler that skips the first `offset` samples."""
+
+    def __init__(self, data_source: Sized, offset: int = 0):
+        if not 0 <= offset <= len(data_source):
+            raise ValueError(f"offset {offset} out of range for dataset of size {len(data_source)}")
+        self.data_source = data_source
+        self.offset = offset
+
+    def __iter__(self):
+        return iter(range(self.offset, len(self.data_source)))
+
+    def __len__(self) -> int:
+        return len(self.data_source) - self.offset
+
+
 class AbstractCurriculumSampler(AbstractSampler):
     """Experimental interface for curriculum learning samplers."""
 
